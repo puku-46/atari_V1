@@ -114,19 +114,55 @@ def load_data():
         with st.spinner(f"{len(names)} サイトを巡回中...(数十秒かかります)"):
             rows, logs = fetch_all(names)
         label = "いま取得した結果(このページの表示中のみ)"
+        last_run = None
     else:
         saved = load_saved()
         if saved is None:
-            return pd.DataFrame(), [], None
+            return pd.DataFrame(), [], None, None
         rows, logs = saved.get("rows", []), saved.get("logs", [])
         label = f"自動収集の結果(最終更新 {_fmt_updated(saved.get('updated', ''))})"
+        last_run = saved.get("last_run")
 
     df = pd.DataFrame(rows)
     if not df.empty:
+        if "最終確認日" in df.columns:  # 同じタイトルが複数ある場合は、新しいほうを残す
+            df = df.sort_values("最終確認日", ascending=False, kind="stable")
         # URL重複と、サイトをまたいだ同一タイトルの重複を除外
         df = df.drop_duplicates(subset="URL")
         df = df.assign(_key=df["タイトル"].map(normalize)).drop_duplicates(subset="_key").drop(columns="_key")
-    return df, logs, label
+    return df, logs, label, last_run
+
+
+def coverage_panel(df: pd.DataFrame, last_run):
+    """サイトごとの件数と掲載日の範囲を表示する(取りこぼしがないかの目安)。"""
+    if df.empty:
+        return
+    by_site = (last_run or {}).get("by_site", {})
+    order = list(SITES) + [x for x in df["サイト"].unique() if x not in SITES]
+    rows = []
+    for site in order:
+        g = df[df["サイト"] == site]
+        if g.empty:
+            continue
+        d = pd.to_datetime(g["掲載日"], format="%Y-%m-%d", errors="coerce").dropna()
+        if len(d):
+            rng = f"{d.min():%Y-%m-%d} 〜 {d.max():%Y-%m-%d}"
+            span = f"{(d.max() - d.min()).days + 1}日"
+        else:
+            rng, span = "掲載日なし", "—"
+        info = by_site.get(site)
+        rows.append({
+            "サイト": site,
+            "保存件数": str(len(g)),
+            "掲載日の範囲": rng,
+            "範囲の幅": span,
+            "直近の収集で取得": str(info["fetched"]) if info else "—",
+            "うち新しく見つかった": str(info["new"]) if info else "—",
+        })
+    with st.expander("📊 収集状況(サイトごとの件数と掲載日の範囲)", expanded=True):
+        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        st.caption("自動収集の結果は、サイトの配信から消えたあとも最大30日間保存されます。"
+                   "「範囲の幅」が短いサイトは、直近の分しか収集できていません。")
 
 
 def search_tab(df: pd.DataFrame):
@@ -259,12 +295,14 @@ def main():
         fetch_all.clear()
         st.session_state["use_live"] = True
 
-    df, logs, label = load_data()
+    df, logs, label, last_run = load_data()
     if label:
         st.caption(f"📌 {label}。自動収集は毎朝8時ごろに行われます。")
     else:
         st.info("まだ自動収集の結果がありません。GitHubの「Actions」→「daily-notify」→「Run workflow」を一度実行するか、"
                 "上のボタンで取得してください。")
+
+    coverage_panel(df, last_run)
 
     tab_search, tab_kw = st.tabs(["🔎 検索", "🔔 通知キーワード"])
     with tab_search:
