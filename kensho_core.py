@@ -9,7 +9,7 @@ import time
 import unicodedata
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from urllib.parse import parse_qs, urljoin, urlparse
@@ -375,6 +375,34 @@ def fetch_site_impl(site_name: str) -> tuple[list[dict], list[str]]:
         except Exception as e:
             msgs.append(f"解析失敗 {url}: {e}")
     return rows, msgs
+
+
+def merge_history(prev_rows: list[dict], new_rows: list[dict], today: str, keep_days: int = 30):
+    """前回までに保存した結果(prev_rows)に、今回取得した結果(new_rows)を足し込む。
+    - 今回も見つかったもの: 「最終確認日」を today にする(「初回取得日」は引き継ぐ)
+    - 今回は見つからなかったもの(サイトの配信から消えたもの): 最終確認日から keep_days 日以内なら残す
+    戻り値: (保存する一覧, 今回はじめて見つかったURLの集合)"""
+    limit = (date.fromisoformat(today) - timedelta(days=keep_days)).isoformat()
+    merged = {}
+    for r in prev_rows:
+        r = dict(r)
+        r.setdefault("初回取得日", today)
+        r.setdefault("最終確認日", today)
+        merged[r["URL"]] = r
+    new_urls = set()
+    for r in new_rows:
+        r = dict(r)
+        old = merged.get(r["URL"])
+        if old:
+            r["初回取得日"] = old["初回取得日"]
+        else:
+            r["初回取得日"] = today
+            new_urls.add(r["URL"])
+        r["最終確認日"] = today
+        merged[r["URL"]] = r
+    rows = [r for r in merged.values() if r["最終確認日"] >= limit]
+    rows.sort(key=lambda r: (r["最終確認日"], r["初回取得日"]), reverse=True)  # 新しいものが先頭
+    return rows, new_urls
 
 
 def _safe_fetch(site_name: str) -> tuple[list[dict], list[str]]:
