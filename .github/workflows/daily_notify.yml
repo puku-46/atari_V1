@@ -1,9 +1,9 @@
 name: daily-notify
 
 on:
-  schedule:
-    - cron: "0 23 * * *"   # 毎日 日本時間の朝8:00(UTCの23:00)。数分〜数十分遅れることがあります
-  workflow_dispatch:        # 手動実行(Actionsタブの「Run workflow」)
+  # 定時実行は GitHub の schedule ではなく、外部サービス(cron-job.org)から起動する。
+  # (GitHub の schedule は数時間遅れることがあるため)
+  workflow_dispatch:        # 手動実行(Actionsタブの「Run workflow」) と cron-job.org からの起動
     inputs:
       test:
         description: "テスト通知だけ送る(true / false)"
